@@ -1,0 +1,56 @@
+# ─────────────────────────────────────────────
+#  DDoS Defense Prototype — Central Config
+#  All tunable values live here, never hard-coded.
+# ─────────────────────────────────────────────
+
+server:
+  host: "0.0.0.0"
+  port: 8000
+  interface: "lo"          # Network interface to sniff (lo=loopback for local demo; eth0/wlan0 for LAN)
+
+detection:
+  window_seconds: 2        # Sliding window duration for feature extraction
+  threshold: 0.5           # ML probability threshold to call an IP malicious
+  model_path: "data/model.pkl"
+
+  # Rule-based fallback thresholds (used when ML confidence < 0.5 or model not loaded)
+  rules:
+    pps_high: 1000         # Packets/sec → HIGH severity
+    pps_medium: 500
+    pps_low: 100
+    syn_ratio_high: 0.75   # SYN packets / total packets
+    conn_high: 100
+    bytes_per_sec_high: 500000
+
+mitigation:
+  block_duration_seconds: 300          # Default block = 5 minutes
+  escalation:
+    first_offense: 300                 # 5 min
+    second_offense: 900                # 15 min
+    third_and_above: 3600              # 1 hour
+  check_interval_seconds: 5           # How often the auto-unblock thread runs
+  whitelist:
+    - "127.0.0.1"
+    - "::1"
+    # Add your router/gateway IP and admin machine IP here, e.g.:
+    # - "192.168.1.1"
+    # - "192.168.1.100"
+
+dashboard:
+  host: "0.0.0.0"
+  port: 8000
+  stats_push_interval: 1.5            # WebSocket push every N seconds
+  max_log_rows: 200                   # Max event rows kept in memory for the UI
+  frontend_dir: "dashboard/frontend"
+
+logging:
+  db_path: "data/logs.db"
+  hash_chain_path: "data/hash_chain.jsonl"    # written by chainlog/hash_chain.py
+  level: "INFO"
+
+simulator:
+  default_target: "127.0.0.1"
+  default_port: 8000
+  default_rate: 500                   # packets/requests per second
+  default_duration: 30                # seconds
+  http_threads: 50
