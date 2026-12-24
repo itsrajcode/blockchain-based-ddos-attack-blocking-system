@@ -100,6 +100,17 @@ def get_attack_count() -> int:
     return count
 
 
+def mark_latest_false_positive(ip: str):
+    conn = get_connection()
+    conn.execute(
+        "UPDATE attack_events SET status='FALSE_POSITIVE' "
+        "WHERE id = (SELECT id FROM attack_events WHERE src_ip=? ORDER BY timestamp DESC LIMIT 1)",
+        (ip,),
+    )
+    conn.commit()
+    conn.close()
+
+
 # ─── Blocked IPs ──────────────────────────────────────────────────────────────
 
 def insert_blocked_ip(data: dict):
