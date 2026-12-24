@@ -1,219 +1,188 @@
-# Blockchain-Based DDoS Attack Detection and Prevention System
+# DDoS Defense Prototype — README
 
-A full-stack academic prototype that simulates DDoS traffic, detects attacks using rule-based + ML (Random Forest) detection, records verified attack events on a simulated blockchain ledger, enforces IP blocking, and visualises everything on a premium real-time dashboard.
+## Overview
+A Python-based DDoS detection and prevention system for a final-year project, with:
+- **Real-time packet capture** (Scapy or simulation fallback)
+- **ML detection** (Random Forest, scikit-learn)
+- **Auto-blocking** with TTL and escalating durations
+- **Live dashboard** (FastAPI + WebSocket + Chart.js)
+- **Attack simulator** (HTTP / SYN / UDP flood)
+- **Tamper-evident hash-chain log**
 
----
+## Active implementation
 
-## Architecture
+The supported server is `backend/main.py`. It combines a per-IP sliding-window
+monitor, the small Random Forest in `backend/ml/model.pkl`, rule/ML decisions,
+TTL IP blocking, SQLite audit logs, a durable three-node permissioned ledger,
+and the dashboard at `/dashboard/`. The older `dashboard/backend/` prototype is
+kept for reference and is not the recommended entry point.
 
-```
-Traffic Generator (Python threads)
-         ↓  POST /api/traffic
-   FastAPI Backend (localhost:8000)
-         ↓
-  Traffic Monitor  →  Feature Extractor
-         ↓
-  DDoS Detection Engine
-  (Rule-based + Random Forest ML)
-         ↙                 ↘
-      NORMAL              ATTACK
-         ↓                   ↓
-      ALLOW          Decision Engine
-                            ↓
-                   Blockchain Ledger (3-node SHA-256 PoW)
-                            ↓
-                   Blocking Engine (IP blocklist)
-                            ↓
-                   SQLite Audit Trail
-                            ↓
-              WebSocket → Real-time Dashboard
+```bash
+.venv/bin/python backend/ml/train.py
+.venv/bin/uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000
 ```
 
 ---
 
 ## Project Structure
-
 ```
-modest-newton/
-├── backend/
-│   ├── main.py                  # FastAPI app + WebSocket
-│   ├── config.py                # All thresholds & settings
-│   ├── models/schemas.py        # Pydantic models
-│   ├── modules/
-│   │   ├── traffic_monitor.py   # Sliding-window per-IP stats
-│   │   ├── feature_extractor.py # Raw stats → feature vectors
-│   │   ├── detector.py          # Rule-based + ML detection
-│   │   ├── blockchain.py        # SHA-256 PoW blockchain (3 nodes)
-│   │   ├── decision_engine.py   # Severity → action mapping
-│   │   └── blocking_engine.py   # IP blocklist with auto-expiry
-│   ├── database/
-│   │   ├── db.py                # SQLite schema init
-│   │   └── queries.py           # CRUD helpers
-│   ├── ml/
-│   │   ├── dataset_generator.py # Synthetic training data
-│   │   ├── train.py             # Train Random Forest
-│   │   └── model.pkl            # Saved model (after training)
-│   └── requirements.txt
-├── traffic_generator/
-│   ├── normal_traffic.py        # Simulates normal users
-│   ├── attack_traffic.py        # HTTP/SYN/UDP flood simulation
-│   └── orchestrator.py          # CLI controller
+ddos-defense-prototype/
+├── detector/
+│   ├── capture.py          # Scapy packet capture (+ simulation fallback)
+│   ├── features.py         # Feature extraction per IP/window
+│   ├── model.py            # Load + run ML model
+│   ├── train_model.py      # Offline training script
+│   └── config_loader.py    # Reads config.yaml
+├── mitigation/
+│   ├── blocklist.py        # TTL blocklist + whitelist + escalation
+│   └── firewall.py         # Optional iptables/netsh integration
+├── simulator/
+│   ├── cli.py              # Main CLI entry point
+│   ├── http_flood.py       # HTTP flood (no root needed)
+│   ├── syn_flood.py        # TCP SYN flood (needs root)
+│   └── udp_flood.py        # UDP flood (needs root)
 ├── dashboard/
-│   ├── index.html               # Real-time security dashboard
-│   ├── style.css                # Dark glassmorphism UI
-│   └── app.js                   # WebSocket + Chart.js client
-└── README.md
+│   ├── backend/
+│   │   ├── main.py         # FastAPI app + WebSocket + REST API
+│   │   └── database.py     # SQLite persistence
+│   └── frontend/
+│       ├── index.html      # Dashboard UI
+│       ├── style.css       # Dark theme styling
+│       └── app.js          # WebSocket client + Chart.js
+├── logging/
+│   └── hash_chain.py       # SHA-256 tamper-evident log chain
+├── data/                   # auto-created: model.pkl, logs.db, hash_chain.jsonl
+├── config.yaml             # ALL tunable parameters (edit this, not code)
+└── requirements.txt
 ```
 
 ---
 
-## Quick Start
+## Setup
 
-### 1. Install Dependencies
-
+### 1. Prerequisites
 ```bash
-cd backend
-pip install -r requirements.txt
+# Linux: install libpcap for Scapy packet capture
+sudo apt install libpcap-dev      # Debian/Ubuntu
+sudo pacman -S libpcap            # Arch Linux
+
+# Windows: install Npcap from https://npcap.com
 ```
 
-### 2. Train the ML Model
-
+### 2. Create virtual environment & install
 ```bash
-cd backend
-python ml/train.py
+cd /path/to/modest-newton
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
 ```
 
-This generates synthetic training data and trains a Random Forest classifier. Expect ~99% accuracy on synthetic data.
-
-### 3. Start the Backend
-
+### 3. Train the ML model
 ```bash
-cd backend
-uvicorn main:app --reload --host 0.0.0.0 --port 8000
+# Recommended: download CIC-DDoS2019 through KaggleHub and train on a
+# balanced sample. The loader supports the current Parquet release and CSVs.
+.venv/bin/python backend/ml/train.py --source kaggle --max-rows 100000
+
+# Re-train later from the cached project download without network access
+.venv/bin/python backend/ml/train.py --source csv \
+  --dataset-path data/cicddos2019 --max-rows 100000
+
+# Offline fallback when no dataset is available
+.venv/bin/python backend/ml/train.py --source synthetic
 ```
+Output: `backend/ml/model.pkl` plus evaluation metrics in
+`backend/ml/model_metadata.json`.
 
-### 4. Open the Dashboard
+The Kaggle download may require Kaggle credentials in the environment. The
+dataset is sampled to keep the server model small; increase `--max-rows` when
+you have enough memory and want a larger training run.
 
-Open `dashboard/index.html` in your browser, **or** visit:
+---
 
-```
-http://localhost:8000/dashboard
-```
+## Running the System
 
-### 5. Generate Traffic (Choose one)
-
-**Option A — Use the dashboard simulation buttons** (easiest):
-- Click **Normal Traffic** to start safe traffic
-- Click **Launch Attack** to start a DDoS simulation
-- Watch the dashboard update in real-time!
-
-**Option B — Use the CLI orchestrator:**
-
+### Terminal 1 — Start the Detection + Dashboard server
 ```bash
-# Normal traffic (60s)
-cd traffic_generator
-python orchestrator.py --mode normal --duration 60
+cd /path/to/modest-newton
 
-# HTTP flood attack (30s)
-python orchestrator.py --mode attack --attack-type http_flood --duration 30
-
-# SYN flood attack (30s)
-python orchestrator.py --mode attack --attack-type syn_flood --duration 30
-
-# UDP flood attack (30s)
-python orchestrator.py --mode attack --attack-type udp_flood --duration 30
-
-# Mixed (normal + attack simultaneously)
-python orchestrator.py --mode mixed --duration 60
+# Supported backend + dashboard:
+.venv/bin/uvicorn main:app --app-dir backend --host 0.0.0.0 --port 8000 --reload
 ```
+
+### Terminal 2 — Open the dashboard
+Open in browser: **http://localhost:8000/dashboard**
+
+### Terminal 3 — Run the attack simulator
+```bash
+cd /path/to/modest-newton
+
+# HTTP flood — no root needed, works from any machine on the LAN
+.venv/bin/python -m simulator.cli --target 192.168.1.10 --port 8000 --type http --rate 500 --duration 30
+
+# SYN flood — needs root
+sudo .venv/bin/python -m simulator.cli --target 192.168.1.10 --type syn --rate 1000 --duration 20
+
+# UDP flood — needs root
+sudo .venv/bin/python -m simulator.cli --target 192.168.1.10 --type udp --rate 800 --duration 30
+
+# From a different machine on the LAN — just change --target to the server IP
+.venv/bin/python -m simulator.cli --target 192.168.1.5 --type http --rate 300 --duration 60
+```
+
+---
+
+## Configuration (`config.yaml`)
+All tunable values — edit without touching code:
+
+| Setting | Default | Description |
+|---|---|---|
+| `server.interface` | `lo` | Network interface to sniff (`eth0`, `wlan0`, etc.) |
+| `detection.window_seconds` | `2` | Sliding window for feature extraction |
+| `detection.threshold` | `0.5` | ML probability threshold (lower = more sensitive) |
+| `mitigation.block_duration_seconds` | `300` | Default block = 5 min |
+| `mitigation.escalation.*` | 300/900/3600 | Escalating durations per repeat offense |
+| `mitigation.whitelist` | `[127.0.0.1]` | IPs that are NEVER blocked |
+| `detection.rules.pps_high` | `1000` | Rule-based packets/sec threshold |
+| `detection.rules.syn_ratio_high` | `0.75` | SYN flood threshold |
 
 ---
 
 ## REST API Reference
 
 | Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/traffic` | Ingest a traffic packet |
-| `GET` | `/api/stats` | Current dashboard statistics |
-| `GET` | `/api/attacks?limit=20` | Recent attack events |
-| `GET` | `/api/blockchain` | Full blockchain ledger |
-| `GET` | `/api/blockchain/verify` | Verify chain integrity |
-| `GET` | `/api/blocked` | Currently blocked IPs |
-| `DELETE` | `/api/blocked/{ip}` | Manually unblock an IP |
-| `POST` | `/api/simulate` | Trigger built-in simulation |
-| `WS` | `/ws` | WebSocket: real-time stats stream |
+|---|---|---|
+| GET | `/api/stats` | Current KPIs (packets, attacks, precision/recall) |
+| GET | `/api/attacks?limit=50` | Recent attack events from SQLite |
+| GET | `/api/blocked` | Currently blocked IPs + countdown |
+| DELETE | `/api/blocked/{ip}` | Manually unblock an IP |
+| POST | `/api/blocked/{ip}/false-positive` | Mark block as false positive |
+| GET | `/api/chain?limit=20` | Last N hash-chain entries |
+| GET | `/api/chain/verify` | Verify full chain integrity |
+| POST | `/api/settings` | Update threshold/block_duration live |
+| POST | `/api/model/reload` | Hot-reload model after retraining |
+| WS | `/ws` | WebSocket stream (stats + attack alerts) |
 
 ---
 
-## Detection Thresholds
+## Tamper-Evident Hash Chain (Viva Demo)
 
-Configurable in `backend/config.py`:
-
-| Metric | LOW | MEDIUM | HIGH |
-|--------|-----|--------|------|
-| Packets/sec | 100 | 500 | 1,000 |
-| Connections | 20 | 50 | 100 |
-| Bytes/sec | — | — | 500,000 |
-| SYN ratio | — | — | 0.75 |
-
----
-
-## Blockchain Design
-
-- **Algorithm:** SHA-256 Proof-of-Work
-- **Difficulty:** 2 leading zeros (configurable)
-- **Nodes:** 3 security nodes (node-A, node-B, node-C)
-- **Primary node** (node-A) mines blocks after attack detection
-- **Peer nodes** (node-B, node-C) verify hash chain before appending
-- **On-chain data:** Attack ID, timestamp, source IP, attack type, severity, confidence, PoW nonce
-- **Off-chain data:** Raw packets, full traffic logs (SQLite)
-
----
-
-## Severity → Action Map
-
-| Severity | Trigger Condition | Action |
-|----------|-------------------|--------|
-| NORMAL | pps < 100 | ALLOW |
-| LOW | pps 100–499 | MONITOR |
-| MEDIUM | pps 500–999 | RATE_LIMIT |
-| HIGH | pps ≥ 1000 or SYN ratio ≥ 0.75 | BLOCK + Blockchain |
-
----
-
-## Research Evaluation Metrics
-
-Run the backend, generate traffic, then evaluate:
-
-```bash
-# Check detection accuracy (from training output)
-python backend/ml/train.py
-
-# Verify blockchain integrity
-curl http://localhost:8000/api/blockchain/verify
-
-# Count attacks vs blocked
-curl http://localhost:8000/api/stats
+Each attack event is appended to `data/hash_chain.jsonl`:
 ```
-
-Key metrics to report:
-- **Detection Accuracy** (from ML training report)
-- **False Positive Rate** (NORMAL traffic misclassified as attack)
-- **Detection Latency** (time from packet receipt to block decision)
-- **Blockchain Transaction Latency** (mining time per block)
-- **System Throughput** (requests/sec the backend can handle)
+hash[n] = SHA-256( hash[n-1] + event_data_json )
+```
+To demonstrate tampering live:
+1. Run `/api/chain/verify` → shows `"valid": true`
+2. Manually edit any line in `hash_chain.jsonl` (e.g., change an IP)
+3. Run `/api/chain/verify` → shows `"valid": false, "first_bad_index": N`
 
 ---
 
-## Technology Stack
+## Evaluation Metrics (Report Section)
+- **Accuracy / Precision / Recall / F1** — from `train_model.py` output
+- **Detection latency** — time from attack start to first block (measure manually during demo)
+- **False-positive rate** — run normal traffic, count FPs on dashboard
+- **Throughput** — monitor CPU / packets-per-sec before system lags
 
-| Layer | Technology |
-|-------|------------|
-| Backend API | Python 3.10+ + FastAPI |
-| Real-time | WebSockets (FastAPI native) |
-| Detection | scikit-learn Random Forest |
-| Blockchain | Pure Python SHA-256 PoW chain |
-| Database | SQLite (built-in) |
-| Dashboard | Vanilla HTML + CSS + JavaScript |
-| Charts | Chart.js 4.x |
-| Traffic Gen | Python requests + threading |
+---
+
+## ⚠ Legal & Ethical Notice
+The attack simulator is for **academic, lab-only use** on servers and networks you **own or have explicit written permission to test**. Never point it at external servers or networks. State this scope in your project report.

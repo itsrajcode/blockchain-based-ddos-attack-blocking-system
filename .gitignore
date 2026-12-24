@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# Environment & logs
+.env
+*.log
+
+# Local runtime state & databases
+*.db
+*.db-wal
+*.db-shm
+backend/blockchain.json
+backend/blockchain.json.tmp
+data/hash_chain.jsonl
+
+# Downloaded & regenerated datasets
+data/cicddos2019/
+data/synthetic_dataset.csv
+
+# OS / editor noise
+.DS_Store
+Thumbs.db

@@ -27,6 +27,8 @@ class BlockingEngine:
     def _load_from_db(self):
         """Restore persisted blocks on startup."""
         try:
+            from database.db import init_db
+            init_db()
             queries = _get_db_queries()
             rows = queries.get_blocked_ips()
             now = datetime.now(timezone.utc)
@@ -96,15 +98,29 @@ class BlockingEngine:
             if datetime.now(timezone.utc).timestamp() > exp:
                 # Auto-expire
                 del self._blocked[ip]
+                try:
+                    _get_db_queries().remove_blocked_ip(ip)
+                except Exception:
+                    pass
                 return False
             return True
 
     def get_blocked_list(self) -> list:
-        """Return currently active blocked IPs (pruning expired entries)."""
-        try:
-            return _get_db_queries().get_blocked_ips()
-        except Exception:
-            return []
+        """Return active blocks with a live countdown for the dashboard."""
+        rows = []
+        for row in _get_db_queries().get_blocked_ips():
+            if not self.is_blocked(row["ip"]):
+                continue
+            expires_at = row.get("expires_at")
+            seconds_left = None
+            if expires_at:
+                try:
+                    expiry = datetime.fromisoformat(expires_at.replace("Z", "+00:00"))
+                    seconds_left = max(0, int(expiry.timestamp() - datetime.now(timezone.utc).timestamp()))
+                except ValueError:
+                    pass
+            rows.append({**row, "seconds_left": seconds_left})
+        return rows
 
     def get_blocked_count(self) -> int:
         with self._lock:

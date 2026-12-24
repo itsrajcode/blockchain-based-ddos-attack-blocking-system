@@ -13,6 +13,7 @@ import json
 import time
 import sys
 import os
+import threading
 from datetime import datetime, timezone
 from typing import List, Optional
 from dataclasses import dataclass, asdict, field
@@ -135,38 +136,63 @@ class BlockchainNetwork:
     """
 
     def __init__(self):
+        self._lock = threading.RLock()
         self.nodes = {
             nid: NodeChain(nid, difficulty=config.MINING_DIFFICULTY)
             for nid in config.BLOCKCHAIN_NODES
         }
         self.primary_node = config.BLOCKCHAIN_NODES[0]   # "node-A"
         self._attack_counter = 0
+        self._load()
+
+    def _load(self):
+        """Restore the primary chain so a restart does not erase shared intel."""
+        try:
+            with open(config.BLOCKCHAIN_PATH, "r", encoding="utf-8") as handle:
+                payload = json.load(handle)
+            blocks = [Block(**item) for item in payload.get("chain", [])]
+            if blocks and blocks[0].index == 0:
+                for node in self.nodes.values():
+                    node.chain = [Block(**asdict(block)) for block in blocks]
+                self._attack_counter = len(blocks) - 1
+        except (FileNotFoundError, json.JSONDecodeError, TypeError, KeyError):
+            self._save()
+
+    def _save(self):
+        os.makedirs(os.path.dirname(config.BLOCKCHAIN_PATH), exist_ok=True)
+        tmp_path = config.BLOCKCHAIN_PATH + ".tmp"
+        with open(tmp_path, "w", encoding="utf-8") as handle:
+            json.dump({"network": config.BLOCKCHAIN_NETWORK,
+                       "chain": self.nodes[self.primary_node].to_list()}, handle, indent=2)
+        os.replace(tmp_path, config.BLOCKCHAIN_PATH)
 
     def add_attack(self, attack_record: dict) -> dict:
         """
         Primary node mines a block, then broadcasts to peers.
         Returns block info dict.
         """
-        self._attack_counter += 1
-        attack_record["attack_id"] = attack_record.get(
-            "attack_id", f"DDOS-{self._attack_counter:05d}"
-        )
+        with self._lock:
+            self._attack_counter += 1
+            attack_record["attack_id"] = attack_record.get(
+                "attack_id", f"DDOS-{self._attack_counter:05d}"
+            )
 
-        # Mine on primary node
-        primary = self.nodes[self.primary_node]
-        block = primary.add_block(attack_record, mine=True)
+            # Mine on primary node
+            primary = self.nodes[self.primary_node]
+            block = primary.add_block(attack_record, mine=True)
 
         # Broadcast to peers
-        accepted_by = [self.primary_node]
-        for node_id, node_chain in self.nodes.items():
-            if node_id == self.primary_node:
-                continue
-            # Sync chain length first if behind
-            if len(node_chain.chain) < len(primary.chain) - 1:
-                node_chain.chain = list(primary.chain[:-1])
-            ok = node_chain.append_verified_block(block)
-            if ok:
-                accepted_by.append(node_id)
+            accepted_by = [self.primary_node]
+            for node_id, node_chain in self.nodes.items():
+                if node_id == self.primary_node:
+                    continue
+                # Sync chain length first if behind
+                if len(node_chain.chain) < len(primary.chain) - 1:
+                    node_chain.chain = [Block(**asdict(item)) for item in primary.chain[:-1]]
+                ok = node_chain.append_verified_block(block)
+                if ok:
+                    accepted_by.append(node_id)
+            self._save()
 
         return {
             "index":       block.index,
@@ -179,7 +205,8 @@ class BlockchainNetwork:
         }
 
     def get_chain(self) -> list:
-        return self.nodes[self.primary_node].to_list()
+        with self._lock:
+            return self.nodes[self.primary_node].to_list()
 
     def verify(self) -> dict:
         results = {}

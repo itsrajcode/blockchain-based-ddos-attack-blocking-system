@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>DDoS Defense — Live Dashboard</title>
+  <link rel="stylesheet" href="style.css"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<!-- ── Header ──────────────────────────────────────────────────────────────── -->
+<header>
+  <div class="header-left">
+    <span class="logo">🛡 DDoS Defense</span>
+    <span id="systemStatus" class="badge badge--protected">PROTECTED</span>
+  </div>
+  <div class="header-right">
+    <span id="liveClock" class="mono">--:--:--</span>
+    <span id="wsStatus" class="badge badge--offline">WS ✗</span>
+  </div>
+</header>
+
+<!-- ── KPI Row ─────────────────────────────────────────────────────────────── -->
+<section class="kpi-row">
+  <div class="kpi" id="kpi-total">
+    <div class="kpi-label">Total Packets</div>
+    <div class="kpi-value" id="kpiTotal">0</div>
+  </div>
+  <div class="kpi" id="kpi-normal">
+    <div class="kpi-label">Normal</div>
+    <div class="kpi-value cyan" id="kpiNormal">0</div>
+  </div>
+  <div class="kpi" id="kpi-attack">
+    <div class="kpi-label">Attack Packets</div>
+    <div class="kpi-value red" id="kpiAttack">0</div>
+  </div>
+  <div class="kpi" id="kpi-detected">
+    <div class="kpi-label">Attacks Detected</div>
+    <div class="kpi-value red" id="kpiDetected">0</div>
+  </div>
+  <div class="kpi" id="kpi-blocked">
+    <div class="kpi-label">IPs Blocked</div>
+    <div class="kpi-value yellow" id="kpiBlocked">0</div>
+  </div>
+  <div class="kpi" id="kpi-chain">
+    <div class="kpi-label">Chain Entries</div>
+    <div class="kpi-value purple" id="kpiChain">0</div>
+  </div>
+</section>
+
+<!-- ── Main Grid ───────────────────────────────────────────────────────────── -->
+<main class="grid">
+
+  <!-- Traffic Chart -->
+  <section class="card span2">
+    <div class="card-header">
+      <h2>Live Traffic</h2>
+      <div class="chart-legend">
+        <span class="legend-dot cyan"></span>Normal
+        <span class="legend-dot red"></span>Attack
+      </div>
+    </div>
+    <div class="chart-wrap"><canvas id="trafficChart"></canvas></div>
+  </section>
+
+  <!-- Model Performance -->
+  <section class="card">
+    <div class="card-header"><h2>Model Performance</h2></div>
+    <div class="metric-grid">
+      <div class="metric"><span class="metric-label">Precision</span><span class="metric-value" id="mPrecision">—</span></div>
+      <div class="metric"><span class="metric-label">Recall</span><span class="metric-value" id="mRecall">—</span></div>
+      <div class="metric"><span class="metric-label">False Positives</span><span class="metric-value red" id="mFP">0</span></div>
+      <div class="metric"><span class="metric-label">Model</span><span class="metric-value cyan" id="mType">Random Forest</span></div>
+    </div>
+    <div class="card-header" style="margin-top:1rem"><h2>Settings</h2></div>
+    <div class="settings-grid">
+      <label>Block duration (s)
+        <input id="settingBlockDur" type="number" value="300" min="10" max="86400"/>
+      </label>
+      <label>ML threshold
+        <input id="settingThreshold" type="number" value="0.5" min="0.1" max="1.0" step="0.05"/>
+      </label>
+    </div>
+    <button class="btn btn--primary" id="btnSaveSettings">Save Settings</button>
+  </section>
+
+  <!-- Attack Event Log -->
+  <section class="card span2">
+    <div class="card-header">
+      <h2>Attack Events</h2>
+      <span class="badge badge--offline" id="eventsCount">0 events</span>
+    </div>
+    <div class="table-wrap">
+      <table id="eventsTable">
+        <thead>
+          <tr>
+            <th>Time</th><th>Source IP</th><th>Type</th>
+            <th>Severity</th><th>Confidence</th><th>PPS</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="eventsBody">
+          <tr><td colspan="7" class="empty">Waiting for events…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Blocked IPs -->
+  <section class="card">
+    <div class="card-header">
+      <h2>Blocked IPs</h2>
+      <span class="badge badge--offline" id="blockedCount">0</span>
+    </div>
+    <div id="blockedList" class="blocked-list">
+      <div class="empty">No IPs currently blocked</div>
+    </div>
+  </section>
+
+  <!-- Hash Chain Log -->
+  <section class="card span2">
+    <div class="card-header">
+      <h2>Tamper-Evident Hash Chain</h2>
+      <div>
+        <button class="btn btn--sm" id="btnVerifyChain">Verify Chain</button>
+        <span id="chainStatus" class="mono" style="margin-left:0.5rem">—</span>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table id="chainTable">
+        <thead>
+          <tr><th>#</th><th>Timestamp</th><th>Source IP</th><th>Type</th><th>Hash (truncated)</th><th>Link</th></tr>
+        </thead>
+        <tbody id="chainBody">
+          <tr><td colspan="6" class="empty">Chain empty</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+</main>
+
+<!-- ── Toast container ─────────────────────────────────────────────────────── -->
+<div id="toastContainer" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

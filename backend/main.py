@@ -153,8 +153,8 @@ class BlocklistMiddleware(BaseHTTPMiddleware):
         # Allow dashboard and internal paths
         if request.url.path.startswith(("/ws", "/dashboard", "/api/blocked", "/api/blockchain", "/api/stats", "/docs", "/openapi")):
             return await call_next(request)
-        client_ip = request.headers.get("X-Forwarded-For", request.client.host if request.client else "unknown")
-        src_ip = client_ip.split(",")[0].strip()
+        # Forwarding headers are spoofable unless a trusted proxy is configured.
+        src_ip = request.client.host if request.client else "unknown"
         if blocker.is_blocked(src_ip):
             return JSONResponse(
                 status_code=403,
@@ -213,7 +213,20 @@ async def _run_pipeline(src_ip: str, packet: TrafficPacket) -> dict:
     if decision["should_block"]:
         attack_id = f"DDOS-{uuid.uuid4().hex[:8].upper()}"
 
-        # Blockchain record
+        # Block first. Repeated packets from an already-blocked source must not
+        # create duplicate shared-intelligence records.
+        is_new = blocker.block_ip(
+            ip=src_ip,
+            reason=f"{result.attack_type} detected",
+            attack_type=result.attack_type,
+            severity=result.severity,
+            attack_id=attack_id,
+        )
+        if not is_new:
+            return decision
+
+        # Blockchain record. A real deployment can replace this adapter with an
+        # authenticated consortium-chain client without changing the pipeline.
         bc_record = {
             "attack_id":        attack_id,
             "timestamp":        datetime.now(timezone.utc).isoformat(),
@@ -228,44 +241,36 @@ async def _run_pipeline(src_ip: str, packet: TrafficPacket) -> dict:
         }
         bc_info = blockchain.add_attack(bc_record)
 
-        # Block the IP
-        is_new = blocker.block_ip(
-            ip=src_ip,
-            reason=f"{result.attack_type} detected",
-            attack_type=result.attack_type,
-            severity=result.severity,
-            attack_id=attack_id,
-        )
+        # Persist attack event
+        queries.insert_attack_event({
+            "attack_id":        attack_id,
+            "src_ip":           src_ip,
+            "attack_type":      result.attack_type,
+            "severity":         result.severity,
+            "packets_per_sec":  fv.packets_per_sec,
+            "confidence":       result.confidence,
+            "detection_method": result.detection_method,
+            "blockchain_hash":  bc_info["hash"],
+            "block_index":      bc_info["index"],
+            "status":           "BLOCKED",
+        })
 
-        if is_new:
-            # Persist attack event
-            queries.insert_attack_event({
-                "attack_id":        attack_id,
-                "src_ip":           src_ip,
-                "attack_type":      result.attack_type,
-                "severity":         result.severity,
-                "packets_per_sec":  fv.packets_per_sec,
-                "confidence":       result.confidence,
-                "detection_method": result.detection_method,
-                "blockchain_hash":  bc_info["hash"],
-                "block_index":      bc_info["index"],
-                "status":           "BLOCKED",
-            })
-
-            # Broadcast alert to dashboard
-            await ws_manager.broadcast({
-                "type": "attack_alert",
-                "data": {
-                    "attack_id":   attack_id,
-                    "src_ip":      src_ip,
-                    "attack_type": result.attack_type,
-                    "severity":    result.severity,
-                    "pps":         fv.packets_per_sec,
-                    "bc_hash":     bc_info["hash"],
-                    "bc_index":    bc_info["index"],
-                    "timestamp":   datetime.now(timezone.utc).isoformat(),
-                },
-            })
+        # Broadcast alert to dashboard
+        await ws_manager.broadcast({
+            "type": "attack_alert",
+            "data": {
+                "attack_id":   attack_id,
+                "src_ip":      src_ip,
+                "attack_type": result.attack_type,
+                "severity":    result.severity,
+                "pps":         fv.packets_per_sec,
+                "confidence":  result.confidence,
+                "action":      "BLOCKED",
+                "bc_hash":     bc_info["hash"],
+                "bc_index":    bc_info["index"],
+                "timestamp":   datetime.now(timezone.utc).isoformat(),
+            },
+        })
 
     return decision
 
@@ -288,11 +293,17 @@ async def receive_traffic(packet: TrafficPacket, request: Request):
 @app.get("/api/stats")
 async def get_stats():
     counters = monitor.get_counters()
+    chain_count = blockchain.get_block_count()
     return {
         **counters,
+        "total_packets":        counters["total_requests"],
+        "normal_packets":       counters["normal_count"],
+        "attack_packets":       counters["suspicious_count"],
+        "attacks_detected":     queries.get_attack_count(),
         "attack_count":          queries.get_attack_count(),
         "blocked_ip_count":      blocker.get_blocked_count(),
-        "blockchain_record_count": blockchain.get_block_count(),
+        "blockchain_record_count": chain_count,
+        "chain_entries":          chain_count,
         "system_status":         _get_system_status(),
         "pps_history":           list(monitor.pps_history),
         "attack_rate_history":   list(monitor.attack_rate_history),
@@ -324,6 +335,14 @@ async def get_blocked():
 async def unblock_ip(ip: str):
     blocker.unblock_ip(ip)
     return {"message": f"{ip} unblocked successfully"}
+
+
+@app.post("/api/blocked/{ip}/false-positive")
+async def mark_false_positive(ip: str):
+    """Release a mistaken block and annotate the latest event for review."""
+    blocker.unblock_ip(ip)
+    queries.mark_latest_false_positive(ip)
+    return {"message": f"{ip} marked as a false positive and unblocked"}
 
 
 @app.post("/api/simulate")

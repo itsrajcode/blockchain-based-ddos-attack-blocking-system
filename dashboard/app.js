@@ -5,8 +5,8 @@
 
 'use strict';
 
-const API = 'http://localhost:8000';
-const WS_URL = 'ws://localhost:8000/ws';
+const API = window.location.origin;
+const WS_URL = `${window.location.protocol === 'https:' ? 'wss' : 'ws'}://${window.location.host}/ws`;
 
 // ── State ─────────────────────────────────────────────────────────────────────
 let ws = null;
